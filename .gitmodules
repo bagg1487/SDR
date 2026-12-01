@@ -10,3 +10,6 @@
 [submodule "libad9361-iio"]
 	path = libad9361-iio
 	url = https://github.com/TelecomDep/libad9361-iio.git
+[submodule "external/imgui"]
+	path = external/imgui
+	url = https://github.com/ocornut/imgui.git
