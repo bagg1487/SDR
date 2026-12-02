@@ -1,14 +1,14 @@
 [submodule "SoapySDR"]
-	path = SoapySDR
+	path = external/SoapySDR
 	url = https://github.com/TelecomDep/SoapySDR.git
 [submodule "SoapyPlutoSDR"]
-	path = SoapyPlutoSDR
+	path = external/SoapyPlutoSDR
 	url = https://github.com/TelecomDep/SoapyPlutoSDR.git
 [submodule "libiio"]
-	path = libiio
+	path = external/libiio
 	url = https://github.com/TelecomDep/libiio.git
 [submodule "libad9361-iio"]
-	path = libad9361-iio
+	path = external/libad9361-iio
 	url = https://github.com/TelecomDep/libad9361-iio.git
 [submodule "external/imgui"]
 	path = external/imgui
