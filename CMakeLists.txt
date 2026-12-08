@@ -11,7 +11,6 @@ find_package(OpenGL REQUIRED)
 find_package(Threads REQUIRED)
 
 set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/imgui")
-
 if(NOT EXISTS "${IMGUI_DIR}/imgui.cpp")
     message(FATAL_ERROR "Run: git submodule update --init --recursive")
 endif()
@@ -30,28 +29,16 @@ target_include_directories(imgui PUBLIC
     ${IMGUI_DIR}/backends
 )
 
-target_link_libraries(imgui PUBLIC
-    glfw
-    OpenGL::GL
-    ${CMAKE_DL_LIBS}
-)
+target_link_libraries(imgui PUBLIC glfw OpenGL::GL ${CMAKE_DL_LIBS})
 
 add_executable(main
     src/main.cpp
     src/modem.cpp
     src/sdr.cpp
     src/gui.cpp
+    src/receiver.cpp
 )
 
-target_include_directories(main PRIVATE
-    include
-    ${SoapySDR_INCLUDE_DIRS}
-)
-
-target_link_libraries(main PRIVATE
-    ${SoapySDR_LIBRARIES}
-    imgui
-    Threads::Threads
-)
-
+target_include_directories(main PRIVATE include ${SoapySDR_INCLUDE_DIRS})
+target_link_libraries(main PRIVATE ${SoapySDR_LIBRARIES} imgui Threads::Threads)
 target_compile_options(main PRIVATE -Wall -Wextra)

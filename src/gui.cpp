@@ -19,7 +19,7 @@ static void apply_theme() {
 
     s.WindowPadding = ImVec2(18, 18);
     s.FramePadding = ImVec2(10, 7);
-    s.ItemSpacing = ImVec2(12, 12);
+    s.ItemSpacing = ImVec2(12, 6);
     s.ItemInnerSpacing = ImVec2(8, 6);
     s.WindowRounding = 0;
     s.ChildRounding = 12;
@@ -44,9 +44,9 @@ static void apply_theme() {
     c[ImGuiCol_SliderGrabActive] = ImVec4(0.45f, 1.0f, 0.92f, 1);
     c[ImGuiCol_Button] = ImVec4(0.10f, 0.30f, 0.34f, 1);
     c[ImGuiCol_ButtonHovered] = ImVec4(0.12f, 0.42f, 0.45f, 1);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.10f, 0.50f, 0.50f, 1);
+    c[ImGuiCol_ButtonActive] = ImVec4(0.10f, 0.50f, 0.52f, 1);
     c[ImGuiCol_ScrollbarBg] = c[ImGuiCol_WindowBg];
-    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.20f, 0.25f, 0.32f, 1);
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.20f, 0.25f, 0.31f, 1);
 
     ImGuiIO &io = ImGui::GetIO();
     const char *path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
@@ -69,8 +69,8 @@ static void metric(const char *label, const char *value, ImVec4 color) {
 }
 
 static void waveform(const char *title, const std::vector<IQ> &samples,
-                     int limit, float height, int phase = -1,
-                     std::uint64_t first = 0, std::size_t valid = 0) {
+                     std::size_t start, int limit, float height,
+                     const std::vector<Symbol> *marks = nullptr) {
     ImGui::BeginChild(title, ImVec2(0, height), true,
                       ImGuiWindowFlags_NoScrollbar);
     ImGui::TextUnformatted(title);
@@ -79,12 +79,13 @@ static void waveform(const char *title, const std::vector<IQ> &samples,
     ImGui::SameLine();
     ImGui::TextColored(PURPLE, "Q");
 
-    std::size_t n = std::min(samples.size(), std::size_t(limit));
+    std::size_t n = std::min(samples.size() - std::min(start, samples.size()),
+                             std::size_t(limit));
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImVec2 size(std::max(20.0f, ImGui::GetContentRegionAvail().x),
                 std::max(35.0f, height - 80.0f));
-
     ImGui::InvisibleButton("canvas", size);
+
     ImDrawList *draw = ImGui::GetWindowDrawList();
     ImVec2 end(p.x + size.x, p.y + size.y);
     draw->AddRectFilled(p, end, IM_COL32(13, 18, 26, 255), 6);
@@ -98,10 +99,11 @@ static void waveform(const char *title, const std::vector<IQ> &samples,
                       IM_COL32(34, 43, 58, 255));
     }
 
-    float extent = 0.1f;
+    float extent = 0.0001f;
     for (std::size_t k = 0; k < n; k++)
         extent = std::max(extent, 1.15f * std::max(
-            std::abs(samples[k].real()), std::abs(samples[k].imag())));
+            std::abs(samples[start + k].real()),
+            std::abs(samples[start + k].imag())));
 
     draw->AddLine(ImVec2(p.x, p.y + size.y / 2),
                   ImVec2(end.x, p.y + size.y / 2),
@@ -112,7 +114,7 @@ static void waveform(const char *title, const std::vector<IQ> &samples,
         for (int c = 0; c < 2; c++) {
             draw->PathClear();
             for (std::size_t k = 0; k < n; k++) {
-                float value = c ? samples[k].imag() : samples[k].real();
+                float value = c ? samples[start + k].imag() : samples[start + k].real();
                 draw->PathLineTo(ImVec2(
                     p.x + size.x * k / float(n - 1),
                     p.y + size.y / 2 - value * size.y / (2 * extent)));
@@ -121,12 +123,14 @@ static void waveform(const char *title, const std::vector<IQ> &samples,
                 ImGui::ColorConvertFloat4ToU32(c ? PURPLE : CYAN), 0, 1.6f);
         }
 
-        if (phase >= 0) {
-            for (std::size_t k = valid; k < n; k++) {
-                if ((first + k) % SPS != std::uint64_t(phase)) continue;
-                float x = p.x + size.x * k / float(n - 1);
-                for (int c = 0; c < 2; c++) {
-                    float value = c ? samples[k].imag() : samples[k].real();
+        if (marks) {
+            for (const Symbol &symbol : *marks) {
+                double offset = symbol.position - start;
+                if (offset < 0 || offset > double(n - 1)) continue;
+
+                float x = p.x + size.x * float(offset / (n - 1));
+                for (int c = 0; c < 2; ++c) {
+                    float value = c ? symbol.filtered.imag() : symbol.filtered.real();
                     draw->AddCircleFilled(
                         ImVec2(x, p.y + size.y / 2 -
                                    value * size.y / (2 * extent)),
@@ -144,10 +148,12 @@ static void waveform(const char *title, const std::vector<IQ> &samples,
     ImGui::EndChild();
 }
 
-static void constellation(const std::vector<IQ> &symbols, float height) {
+static void constellation(const std::vector<IQ> &symbols, float height,
+                          bool corrected) {
     ImGui::BeginChild("scatter", ImVec2(0, height), true);
     ImGui::TextUnformatted("SYMBOL CONSTELLATION");
-    ImGui::TextDisabled("After matched filter and sampling");
+    ImGui::TextDisabled("%s", corrected ? "After carrier correction"
+                                        : "Carrier correction disabled");
 
     float size = std::max(40.0f, std::min(
         ImGui::GetContentRegionAvail().x,
@@ -175,7 +181,7 @@ static void constellation(const std::vector<IQ> &symbols, float height) {
     draw->AddLine(ImVec2(center.x, p.y), ImVec2(center.x, end.y),
                   IM_COL32(90, 105, 125, 255));
 
-    float extent = 1.2f;
+    float extent = 0.001f;
     for (IQ value : symbols)
         extent = std::max(extent, 1.1f * std::max(
             std::abs(value.real()), std::abs(value.imag())));
@@ -231,16 +237,25 @@ int run_gui(const Config &config) {
     }
 
     Shared shared;
+    RxOptions options;
+    options.qpsk = config.qpsk;
+    shared.options = options;
+
     Snapshot data;
     std::thread worker(run_sdr, std::cref(config), std::ref(shared));
-    bool automatic = true, normalize = true;
-    int phase = SPS - 1, plot_limit = 512;
+    bool normalize = true;
+    bool gain_initialized = false;
+    float gain_db = DEFAULT_RX_GAIN;
+    int plot_limit = 1920;
 
     while (running && !shared.stop && !glfwWindowShouldClose(window)) {
         glfwPollEvents();
+
+        bool record_enabled;
         {
             std::lock_guard<std::mutex> lock(shared.mutex);
             data = shared.data;
+            record_enabled = shared.record;
         }
 
         int width, height;
@@ -262,9 +277,7 @@ int run_gui(const Config &config) {
 
         ImGui::TextColored(CYAN, "PLUTO / SIGNAL MONITOR");
         ImGui::SameLine();
-        ImGui::TextDisabled("   %s  /  %s",
-                            config.tx ? "TX" : "RX",
-                            config.qpsk ? "QPSK" : "BPSK");
+        ImGui::TextDisabled("   RX  /  %s", options.qpsk ? "QPSK" : "BPSK");
 
         ImGui::BeginChild("controls", ImVec2(245, 0), true);
         ImGui::TextDisabled("DEVICE");
@@ -280,21 +293,81 @@ int run_gui(const Config &config) {
         ImGui::TextDisabled("RADIO");
         ImGui::Text("RX     %.0f MHz", config.tx ? 820.0 : 810.0);
         ImGui::Text("TX     %.0f MHz", config.tx ? 810.0 : 820.0);
-        ImGui::Text("Rate   2 MHz");
+        ImGui::Text("Rate   %.3g MHz", SAMPLE_RATE / 1e6);
         ImGui::Text("SPS    %d", SPS);
 
+        if (data.gain_available) {
+            if (!gain_initialized) {
+                gain_db = data.gain_applied;
+                gain_initialized = true;
+            }
+
+            ImGui::SetNextItemWidth(-1);
+            ImGui::SliderFloat("##gain", &gain_db, data.gain_min, data.gain_max,
+                               "RX gain %.0f dB");
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                std::lock_guard<std::mutex> lock(shared.mutex);
+                shared.requested_gain = gain_db;
+            }
+            ImGui::TextDisabled("Applied: %.1f dB", data.gain_applied);
+        }
+        if (!data.gain_error.empty())
+            ImGui::TextWrapped("RX gain: %s", data.gain_error.c_str());
+
         ImGui::Separator();
-        ImGui::TextDisabled("SYMBOL SAMPLING");
-        ImGui::Checkbox("Auto phase", &automatic);
-        ImGui::BeginDisabled(automatic);
+        ImGui::TextDisabled("RECORDING");
+        if (ImGui::Checkbox("Record raw I/Q", &record_enabled)) {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.record = record_enabled;
+        }
+
+        if (!data.record_path.empty()) {
+            ImGui::TextWrapped("%s", data.record_path.c_str());
+            ImGui::TextDisabled("%s | %.2f MiB", data.recording ? "REC" : "Stopped",
+                                data.recorded_samples * (4.0 / (1024 * 1024)));
+        }
+        if (!data.record_error.empty())
+            ImGui::TextWrapped("%s", data.record_error.c_str());
+
+        ImGui::Separator();
+        ImGui::TextDisabled("RECEIVER");
+        int modulation = options.qpsk ? 1 : 0;
         ImGui::SetNextItemWidth(-1);
-        ImGui::SliderInt("##phase", &phase, 0, SPS - 1, "Phase %d");
+        ImGui::Combo("##modulation", &modulation, "BPSK\0QPSK\0");
+
+        RxOptions next_options = options;
+        next_options.qpsk = modulation == 1;
+        ImGui::Checkbox("Symbol sync", &next_options.timing);
+        ImGui::BeginDisabled(next_options.timing);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::SliderInt("##phase", &next_options.phase, 0, SPS - 1, "Phase %d");
         ImGui::EndDisabled();
+        ImGui::Checkbox("Frequency sync", &next_options.frequency);
         ImGui::Checkbox("Normalize constellation", &normalize);
 
-        auto symbols = select_symbols(data.frame, phase, automatic);
-        auto display_symbols = symbols;
+        if (!(next_options == options)) {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.options = options = next_options;
+        }
 
+        const bool applying = !(data.options == options);
+        const Frame empty{};
+        const Frame &frame = applying ? empty : data.frame;
+        const auto &selected = frame.symbols;
+
+        std::size_t start = 0;
+        if (!selected.empty() && frame.filtered.size() > std::size_t(plot_limit)) {
+            double first = std::max(0.0, std::floor(selected.front().position) - SPS);
+            start = std::min(std::size_t(first), frame.filtered.size() - plot_limit);
+        }
+
+        std::vector<IQ> symbols;
+        for (const Symbol &symbol : selected)
+            if (symbol.position >= double(start) &&
+                symbol.position <= double(start + plot_limit - 1))
+                symbols.push_back(symbol.corrected);
+
+        auto display_symbols = symbols;
         if (normalize && !display_symbols.empty()) {
             double power = 0;
             for (IQ value : display_symbols) power += std::norm(value);
@@ -303,14 +376,30 @@ int run_gui(const Config &config) {
                 for (IQ &value : display_symbols) value /= rms;
         }
 
-        ImGui::TextDisabled("Selected phase: %d", phase);
-        ImGui::TextDisabled("Matched FIR: %d taps", SPS);
+        if (applying) {
+            ImGui::TextDisabled("Applying receiver settings...");
+        } else if (frame.carrier_found) {
+            if (options.frequency) {
+                ImGui::Text("Coarse CFO: %+.0f Hz", frame.coarse_hz);
+                ImGui::Text("Fine CFO:   %+.0f Hz", frame.fine_hz);
+            }
+            ImGui::Text("Clock: %.4f samples/symbol", frame.sps);
+        } else {
+            ImGui::TextDisabled("Waiting for PSK signal");
+        }
+
+        if (!applying) {
+            ImGui::Text("Plot block: %llu",
+                        static_cast<unsigned long long>(data.frame_buffer));
+            if (data.buffers > data.frame_buffer + 32)
+                ImGui::TextDisabled("Showing last signal block");
+        }
         ImGui::TextWrapped("Yellow markers show selected symbol samples.");
 
         ImGui::Separator();
         ImGui::TextDisabled("DISPLAY");
         ImGui::SetNextItemWidth(-1);
-        ImGui::SliderInt("##limit", &plot_limit, 100, 2000, "%d samples");
+        ImGui::SliderInt("##limit", &plot_limit, 100, 4096, "%d samples");
 
         ImGui::Dummy(ImVec2(0, 8));
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.38f, 0.13f, 0.18f, 1));
@@ -326,8 +415,9 @@ int run_gui(const Config &config) {
         char values[4][48];
         std::snprintf(values[0], sizeof(values[0]), "%llu",
                       static_cast<unsigned long long>(data.buffers));
-        std::snprintf(values[1], sizeof(values[1]), "%d", data.samples);
+        std::snprintf(values[1], sizeof(values[1]), "%zu", frame.raw.size());
         std::snprintf(values[2], sizeof(values[2]), "%zu", symbols.size());
+
         if (data.buffers > 1)
             std::snprintf(values[3], sizeof(values[3]), "%.3f ms", data.diff / 1e6);
         else
@@ -352,13 +442,13 @@ int run_gui(const Config &config) {
             ImGui::TableSetupColumn("Symbols", ImGuiTableColumnFlags_WidthStretch, 1.0f);
             ImGui::TableNextColumn();
 
-            waveform("RECEIVED I/Q", data.frame.raw, plot_limit, plot_height);
-            waveform("MATCHED FILTER", data.frame.filtered, plot_limit,
-                     plot_height, phase, data.frame.first, data.frame.valid);
-            waveform("SYMBOL SAMPLES", symbols, plot_limit, plot_height);
+            waveform("RECEIVED I/Q", frame.raw, start, plot_limit, plot_height);
+            waveform("MATCHED FILTER", frame.filtered, start, plot_limit, plot_height,
+                     &selected);
+            waveform("SYMBOL SAMPLES", symbols, 0, plot_limit, plot_height);
 
             ImGui::TableNextColumn();
-            constellation(display_symbols, std::max(150.0f, available));
+            constellation(display_symbols, std::max(150.0f, available), options.frequency);
             ImGui::EndTable();
         }
 

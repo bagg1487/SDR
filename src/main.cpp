@@ -24,5 +24,10 @@ int main(int argc, char **argv) {
 
     std::signal(SIGINT, stop_program);
     std::signal(SIGTERM, stop_program);
-    return run_gui(config);
+
+    if (!config.tx) return run_gui(config);
+
+    Shared shared;
+    run_sdr(config, shared);
+    return shared.data.failed ? 1 : 0;
 }
